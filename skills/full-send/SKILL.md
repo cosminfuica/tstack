@@ -8,6 +8,9 @@ description: Trigger this if the user says 'full send'.
 Complete the task end-to-end unattended, from current state to a merged PR.
 Only assume this autonomy when the user explicitly says "full send".
 
+Read `~/.agents/autonomy.md`. Existing repo and host restrictions still apply.
+Keep the PR description current. A wake without a changed result needs no reply.
+
 ## Permissions granted
 
 - Merge the PR once the merge gate passes.
@@ -34,7 +37,8 @@ Only assume this autonomy when the user explicitly says "full send".
 5. **Merge:** When the merge gate passes, merge via the repo's normal method
    (never `--admin`). If a merge queue or auto-merge is used, wait until GitHub
    shows the PR as merged.
-6. **Report:** Share the PR link, merge commit, proof, and decisions made.
+6. **After confirmed merge:** Follow the safe cleanup rules in the global
+   workflow. Report the PR link, merge commit, proof, cleanup and exceptions.
 
 ## Merge gate
 
@@ -53,4 +57,5 @@ If blocked (cannot prove the change, merge gate cannot pass, ambiguous goal,
 obsolete PR, or out-of-scope action like prod/data deletion), stop watching the
 PR and use the harness question tool with the PR link, blocker, and options
 (recommendation first). Decide everything else yourself and list those calls in
-the final report.
+the final report. Ask once per unresolved decision after exhausting independent
+work. Never treat silence, cancellation or a timeout as consent.

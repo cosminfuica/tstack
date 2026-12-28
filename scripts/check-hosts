@@ -1,0 +1,88 @@
+#!/bin/bash
+# Local diagnostics only. Never fetch, update or start a model turn.
+set -euo pipefail
+umask 077
+fail() { printf 'tstack: %s\n' "$1" >&2; exit 1; }
+case "${1:-}" in
+  ""|--force) ;;
+  *) fail 'usage: bash scripts/check-hosts [--force]' ;;
+esac
+state="$HOME/.local/share/tstack"
+cd "$state/current"
+python3 -I scripts/tstack.py repair
+probe="$HOME/.agents/verification/autonomy"
+
+# Watch the resolved executables as well as T3's separately updated server.
+stamp=$(python3 -I - <<'PY'
+import shutil
+from pathlib import Path
+
+home = Path.home()
+paths = [Path.cwd()]
+for name in ("omo", "claude", "codex", "bun", "t3"):
+    path = shutil.which(name)
+    if path:
+        paths.append(Path(path))
+paths.extend((home / ".t3/runtime/versions").glob("*/t3"))
+paths.extend(Path("/Applications").glob("T3 Code*.app/Contents/Info.plist"))
+paths.extend((home / ".omo/agent/extensions/unattended").glob("*.js"))
+paths.extend((home / ".agents/verification/autonomy").glob("*.js"))
+for name in (".claude/CLAUDE.md", ".codex/AGENTS.md", ".codex/AGENTS.override.md", ".omo/agent/AGENTS.md"):
+    if (home / name).is_file():
+        paths.append(home / name)
+for path in sorted(paths):
+    stat = path.stat()
+    print(path.resolve(), stat.st_mtime_ns, stat.st_size)
+PY
+)
+if [[ -f "$HOME/.t3/userdata/client-settings.json" ]]; then
+  python3 -I - <<'PY'
+import json
+from pathlib import Path
+
+settings = json.loads((Path.home() / ".t3/userdata/client-settings.json").read_text())
+if settings.get("followUpBehavior") != "queue":
+    raise SystemExit("tstack: T3 follow-up preference differs from Queue; preserved")
+PY
+fi
+if [[ ${1:-} != --force && -f "$state/verified" && $(<"$state/verified") == "$stamp" ]]; then
+  exit 0
+fi
+# A failed forced check must invalidate a previous pass for the same binaries.
+rm -f "$state/verified"
+if [[ ! -d "$probe" ]]; then
+  fail "Missing local verification kit: $probe"
+fi
+cd "$probe"
+for cmd in omo claude codex bun; do
+  command -v "$cmd" >/dev/null || fail "Missing $cmd"
+done
+bun test ./unattended.test.js
+printf '%s\n' '{"id":"check","type":"get_loaded_surfaces"}' |
+  omo --mode rpc --no-session --extension "$probe/probe.js" |
+  python3 -I -c '
+import json, sys
+ready = False
+for line in sys.stdin:
+    event = json.loads(line)
+    if event.get("type") == "extension_error":
+        raise SystemExit("tstack: OmO extension error")
+    if event.get("method") == "notify" and "journal" in event.get("message", ""):
+        report = json.loads(event["message"])
+        ready = all(report.get(k) is True for k in ("active", "controls", "policy", "journal"))
+if not ready:
+    raise SystemExit("tstack: OmO startup probe failed")
+'
+codex debug prompt-input 'Check local settings' |
+  awk 'index($0,"~/.agents/autonomy.md"){found=1} END{exit !found}' ||
+  fail "Codex did not load the policy pointer"
+CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 ANTHROPIC_BASE_URL=http://127.0.0.1:1 \
+  claude --print --no-session-persistence --tools '' --strict-mcp-config --setting-sources user '/context' |
+  awk 'index($0,"/.agents/autonomy.md"){found=1} END{exit !found}' ||
+  fail "Claude did not import the policy"
+
+tmp=$(mktemp "$state/verified.XXXXXX")
+trap 'rm -f "$tmp"' EXIT
+printf '%s\n' "$stamp" > "$tmp"
+mv "$tmp" "$state/verified"
+printf 'tstack: host checks passed\n'

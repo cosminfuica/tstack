@@ -1,9 +1,62 @@
-# tstack
+# tstack: unattended PR delivery
 
-The agent skills I use every day, cleaned up so anyone can use them. They work
-in Claude Code and Codex. Some use [T3 Code](https://github.com/pingdotgg/t3code)
-features when they are available and fall back to native tools when they are
-not.
+This fork of [t3dotgg/tstack](https://github.com/t3dotgg/tstack) keeps the
+[unattended workflow](autonomy.md) and its delivery skills together. Use
+`full-stop` for a verified, reviewed PR **without merging**. Use `full-send`
+only when explicitly authorizing a merge and safe cleanup. Repository and
+host restrictions still apply.
+
+## Install or update
+
+1. Review the fork and `autonomy.md` before installing. Use Python 3.9+
+   on macOS or Linux. In the reviewed checkout run:
+
+   ```sh
+   python3 -I scripts/tstack.py install
+   python3 -I scripts/tstack.py check
+   ```
+
+2. The installer copies `autonomy.md` to `~/.agents/` and `full-stop`,
+   `full-send`, `babysit-pr` and `leaving-pr-comments` into both
+   `~/.agents/skills/` and `~/.claude/skills/`. It leaves other skills and
+   agent settings alone. Open a new chat for updated instructions.
+3. For an update, review the candidate diff, run `python3 -m pytest -q tests`
+   with pytest installed, then repeat step 1. Keep `origin` pointed at your
+   fork; fetch upstream changes separately for review. Pulling a branch alone
+   does not change installed skills.
+
+Copies are independent of the checkout. The installer keeps releases under
+`~/.local/share/tstack/versions/` and prints the previous release on upgrade.
+To roll back, run the previous release's `scripts/tstack.py install` with
+Python. `check` compares this checkout, the installed release and both live
+copies. If a target has unknown edits, including an upstream reinstall, the
+installer reports the path before replacing anything. Compare and reconcile
+those edits rather than forcing an overwrite. Linked destinations are refused.
+
+To restore missing files from the last installed snapshot, even without the
+checkout, run:
+
+```sh
+python3 -I ~/.local/share/tstack/current/scripts/tstack.py repair
+```
+
+### Optional host checks
+
+On a Mac with the separate OmO `unattended` extension, its local
+`~/.agents/verification/autonomy/` kit, Bun, Claude Code and Codex, run:
+
+```sh
+bash ~/.local/share/tstack/current/scripts/check-hosts
+```
+
+This restores missing managed files, checks T3's local Queue preference if
+present, and runs the local regression suite and offline host probes after a
+binary or snapshot change. `--force` reruns the probes. A failed check is
+not recorded as a pass. The kit, app settings and credentials are not part of
+this fork. This is a session preflight, not a background service: to automate
+it, instruct the agent in your own global rules to run it once before the
+first implementation task in a new session. Investigate failures against the
+installed version, preserve local edits, and rerun with `--force` after repair.
 
 ## Skills
 
@@ -20,20 +73,12 @@ not.
 | `catch-up` | "catch up" | Gets you back into an old thread: drops and cleans up obsolete work, or modernizes it and summarizes where it stands. |
 | `leaving-pr-comments` | (automatic) | Formats comments that an agent posts on your behalf. |
 
-Some skills call others. Install the ones they need too:
+The other skills below are available for individual installation. If copying
+another skill, include the dependencies it uses:
 
-- `full-send` uses `sol-loop`, `file-pr`, and `babysit-pr`.
-- `full-stop` uses `full-send`.
+- `full-send` and `full-stop` each use `babysit-pr`.
 - `takeover` uses `modernize`, `file-pr`, `babysit-pr`, and `leaving-pr-comments`.
 - `file-pr`, `babysit-pr`, `modernize`, and `catch-up` use `leaving-pr-comments`.
-
-## Install
-
-```bash
-git clone https://github.com/t3dotgg/tstack
-cp -R tstack/skills/* ~/.claude/skills/   # Claude Code
-cp -R tstack/skills/* ~/.codex/skills/    # Codex
-```
 
 ## Requirements
 

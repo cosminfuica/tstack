@@ -8,6 +8,11 @@ description: Trigger this if the user says 'full stop', even as a closing "Full 
 Complete the task end-to-end until the PR is ready for the user to merge. Never
 merge it.
 
+Read `~/.agents/autonomy.md`. Treat fixing, proof, commit, push, keeping
+the PR description accurate and reviewing the current head as one assignment.
+For a stack, continue independent work and give one final ordered handoff.
+Never prompt for incremental merges. A wake with no new result needs no message.
+
 ## Permissions and guardrails
 
 - You may commit, push, rebase, and `--force-with-lease` on this task's branch.
@@ -54,5 +59,6 @@ editing:
 Report: PR link, head SHA, readiness state (ready / waiting on human approval /
 blocked), proof, review outcome, risks, and explicit confirmation that the PR
 is open, unmerged, and whether it is draft/WIP. If blocked (cannot prove,
-ambiguous goal, obsolete PR, or out-of-scope action), stop watching and ask the
-user with the question tool (recommendation first).
+ambiguous goal, obsolete PR, or out-of-scope action), stop watching that PR.
+Finish independent work. Ask once for genuine owner decisions, grouped within
+the question tool's limit, recommendation first. Respect unanswered gates.
