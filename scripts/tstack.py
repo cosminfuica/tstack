@@ -24,16 +24,23 @@ FILES = (
     "skills/leaving-pr-comments/SKILL.md",
     "skills/leaving-pr-comments/agents/openai.yaml",
 )
-RELEASE = (*FILES, "scripts/tstack.py", "scripts/check-hosts")
+OMO_FILES = (
+    "prompts/workflow-audit.md",
+    "skills/workflow-audit/SKILL.md",
+    "skills/workflow-audit/history.mjs",
+    "skills/workflow-audit/history.test.mjs",
+)
+LEGACY_RELEASE = (*FILES, "scripts/tstack.py", "scripts/check-hosts")
+RELEASE = (*LEGACY_RELEASE, *OMO_FILES)
 
 
 class Conflict(Exception):
     """The operation cannot safely continue."""
 
 
-def release_id(source: Path) -> str:
+def release_id(source: Path, files: tuple[str, ...] = RELEASE) -> str:
     digest = hashlib.sha256()
-    for name in RELEASE:
+    for name in files:
         path = source / name
         if path.resolve() != path or not path.is_file():
             raise Conflict(f"Expected a regular release file: {path}")
@@ -50,15 +57,23 @@ def release_id(source: Path) -> str:
     return digest.hexdigest()
 
 
+def verified_snapshot(path: Path) -> Path:
+    release = path.resolve(strict=True)
+    if release.parent != STATE / "versions":
+        raise Conflict(f"Unexpected snapshot location: {release}")
+    # Old snapshots hashed the delivery files only. A partial new install is not legacy.
+    legacy = not any(os.path.lexists(release / name) for name in OMO_FILES)
+    if release.name != release_id(release, LEGACY_RELEASE if legacy else RELEASE):
+        raise Conflict(f"Invalid installed snapshot: {release}")
+    return release
+
+
 def installed() -> Path | None:
     if not CURRENT.is_symlink():
         if CURRENT.exists():
             raise Conflict(f"Unexpected file at {CURRENT}")
         return None
-    release = CURRENT.resolve(strict=True)
-    if release.parent != STATE / "versions" or release.name != release_id(release):
-        raise Conflict(f"Invalid installed snapshot: {release}")
-    return release
+    return verified_snapshot(CURRENT)
 
 
 def snapshot() -> Path:
@@ -81,12 +96,15 @@ def snapshot() -> Path:
     return dest
 
 
-def targets() -> list[tuple[str, Path]]:
-    return [
+def targets(source: Path) -> list[tuple[str, Path]]:
+    managed = [
         (name, HOME / folder / name)
         for name in FILES
         for folder in ((".agents",) if name == "autonomy.md" else (".agents", ".claude"))
     ]
+    if (source / OMO_FILES[0]).exists():
+        managed.extend((name, HOME / ".omo/agent" / name) for name in OMO_FILES)
+    return managed
 
 
 def existing(path: Path) -> bytes | None:
@@ -113,11 +131,13 @@ def publish(path: Path, data: bytes, previous: bytes | None) -> None:
             _ = staged.replace(path)
 
 
-def run(action: str) -> None:
+def run(action: str, rollback: Path | None = None) -> None:
     prior = installed()
     if action != "install" and prior is None:
         raise Conflict("No installed snapshot. Review the checkout and install first.")
-    if action == "install":
+    if rollback is not None:
+        source = verified_snapshot(rollback)
+    elif action == "install":
         source = snapshot()
     else:
         source = CURRENT.resolve(strict=True)
@@ -126,14 +146,14 @@ def run(action: str) -> None:
 
     pending: list[tuple[Path, bytes, bytes | None]] = []
     conflicts: list[str] = []
-    for name, path in targets():
+    for name, path in targets(source):
         data = (source / name).read_bytes()
         old = existing(path)
         if old == data:
             if path.name == "pr-wait" and not os.access(path, os.X_OK):
                 conflicts.append(f"Not executable: {path}")
             continue
-        if old is not None and (not prior or old != (prior / name).read_bytes()):
+        if old is not None and (not prior or old != existing(prior / name)):
             conflicts.append(f"Preserved local change: {path}")
         elif action == "check":
             conflicts.append(f"Missing: {path}")
@@ -147,7 +167,7 @@ def run(action: str) -> None:
         for path, data, old in pending:
             publish(path, data, old)
             written.append((path, data, old))
-        if action == "install" and prior != source:
+        if action in ("install", "rollback") and prior != source:
             with TemporaryDirectory(dir=STATE) as work:
                 link = Path(work) / "current"
                 link.symlink_to(source)
@@ -160,15 +180,16 @@ def run(action: str) -> None:
                 else:
                     publish(path, old, data)
         raise
-    if action == "install" and prior and prior != source:
+    if prior and prior != source:
         print(f"Previous release: {prior}")
     print(f"{action}: {source.name[:12]}, {len(pending)} files written")
 
 
 def main() -> int:
     args = sys.argv[1:]
-    if len(args) != 1 or args[0] not in ("install", "check", "repair"):
-        print("usage: python3 scripts/tstack.py install|check|repair", file=sys.stderr)
+    rollback = Path(args[1]) if len(args) == 2 and args[0] == "rollback" else None
+    if rollback is None and (len(args) != 1 or args[0] not in ("install", "check", "repair")):
+        print("usage: python3 scripts/tstack.py install|check|repair|rollback PATH", file=sys.stderr)
         return 2
     try:
         STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -176,7 +197,7 @@ def main() -> int:
             raise Conflict(f"Refusing linked snapshot directory: {STATE}")
         with (STATE / "install.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            run(args[0])
+            run(args[0], rollback)
     except (OSError, Conflict, RuntimeError) as error:
         print(f"tstack: {error}", file=sys.stderr)
         return 1

@@ -1,4 +1,4 @@
-# tstack: unattended PR delivery
+# tstack: unattended PR delivery and workflow audits
 
 This fork of [t3dotgg/tstack](https://github.com/t3dotgg/tstack) keeps the
 [unattended workflow](autonomy.md) and its delivery skills together. Use
@@ -18,18 +18,23 @@ host restrictions still apply.
 
 2. The installer copies `autonomy.md` to `~/.agents/` and `full-stop`,
    `full-send`, `babysit-pr` and `leaving-pr-comments` into both
-   `~/.agents/skills/` and `~/.claude/skills/`. It leaves other skills and
-   agent settings alone. Open a new chat for updated instructions.
+   `~/.agents/skills/` and `~/.claude/skills/`. It installs the audit prompt
+   and skill under `~/.omo/agent/` only. It leaves other skills and agent
+   settings alone. Open a new chat for updated instructions.
 3. For an update, review the candidate diff, run `python3 -m pytest -q tests`
-   with pytest installed, then repeat step 1. Keep `origin` pointed at your
+   with pytest installed and `bun test ./skills/workflow-audit/history.test.mjs`
+   for the synthetic history tests, then repeat step 1. Keep `origin` pointed at your
    fork; fetch upstream changes separately for review. Pulling a branch alone
    does not change installed skills.
 
 Copies are independent of the checkout. The installer keeps releases under
 `~/.local/share/tstack/versions/` and prints the previous release on upgrade.
-To roll back, run the previous release's `scripts/tstack.py install` with
-Python. `check` compares this checkout, the installed release and both live
-copies. If a target has unknown edits, including an upstream reinstall, the
+To roll back, use the **new** installer: `python3 -I scripts/tstack.py rollback PATH`,
+where `PATH` is the printed previous release directory. Older installers
+cannot validate the new file layout. Rolling back to a release without the
+audit leaves those files in place but no longer manages them.
+`check` compares this checkout, the installed release and all live copies.
+If a target has unknown edits, including an upstream reinstall, the
 installer reports the path before replacing anything. Compare and reconcile
 those edits rather than forcing an overwrite. Linked destinations are refused.
 
@@ -39,6 +44,28 @@ checkout, run:
 ```sh
 python3 -I ~/.local/share/tstack/current/scripts/tstack.py repair
 ```
+
+## Workflow audit in OmO
+
+Start a new OmO chat with `/workflow-audit` or choose `$workflow-audit`
+in T3. The audit runs only on request. It reviews the last 50 human-started
+chats across projects, excluding the current thread, automated work and
+duplicate fork history. It measures latency, verification, rework and
+unnecessary interruptions, then ranks up to five improvements with evidence.
+It does not implement changes.
+
+| Example | Scope |
+|---|---|
+| `/workflow-audit compare` | Compare the latest 50 with the preceding 50. |
+| `/workflow-audit 25 compare verification` | Compare two groups of 25, emphasizing proof of fixes. |
+| `/workflow-audit this project` | Restrict the audit to the current project. |
+
+The [skill](skills/workflow-audit/SKILL.md) uses OmO's Bun kernel to query
+local T3 metadata read-only, then reads visible messages through T3. If
+the database layout changes it falls back to the host tools. Outside T3,
+it uses the local `coding-agent-sessions` skill and reports coverage limits.
+The agent processes chat content in its current model context. No history
+is bundled in this repo. The tests use synthetic data.
 
 ### Optional host checks
 
@@ -50,7 +77,8 @@ bash ~/.local/share/tstack/current/scripts/check-hosts
 ```
 
 This restores missing managed files, checks T3's local Queue preference if
-present, and runs the local regression suite and offline host probes after a
+present, and checks audit registration, synthetic history tests, the local
+regression suite and offline host probes after a
 binary or snapshot change. `--force` reruns the probes. A failed check is
 not recorded as a pass. The kit, app settings and credentials are not part of
 this fork. This is a session preflight, not a background service: to automate
@@ -62,6 +90,7 @@ installed version, preserve local edits, and rerun with `--force` after repair.
 
 | Skill | Say | What it does |
 |---|---|---|
+| `workflow-audit` | `/workflow-audit` | Review recent human conversations for improvements without changing anything. |
 | `full-send` | "full send" | Takes a change to a merged PR with nobody watching: proves it, reviews it, files it, babysits it, merges it. |
 | `full-stop` | "full stop" | Same as `full-send`, but stops when the PR is ready for you to merge. |
 | `council` | "council" | Gets review from three models from different providers, and loops until they agree. |

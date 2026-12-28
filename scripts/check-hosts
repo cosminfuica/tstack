@@ -58,20 +58,26 @@ for cmd in omo claude codex bun; do
   command -v "$cmd" >/dev/null || fail "Missing $cmd"
 done
 bun test ./unattended.test.js
-printf '%s\n' '{"id":"check","type":"get_loaded_surfaces"}' |
+bun test "$state/current/skills/workflow-audit/history.test.mjs"
+printf '%s\n' '{"id":"check","type":"get_commands"}' |
   omo --mode rpc --no-session --extension "$probe/probe.js" |
   python3 -I -c '
 import json, sys
 ready = False
+registered = set()
 for line in sys.stdin:
     event = json.loads(line)
     if event.get("type") == "extension_error":
         raise SystemExit("tstack: OmO extension error")
+    if event.get("id") == "check" and event.get("success"):
+        registered = {(c["name"], c["source"], c["syntax"]) for c in event["data"]["commands"]}
     if event.get("method") == "notify" and "journal" in event.get("message", ""):
         report = json.loads(event["message"])
         ready = all(report.get(k) is True for k in ("active", "controls", "policy", "journal"))
 if not ready:
     raise SystemExit("tstack: OmO startup probe failed")
+if not {("workflow-audit", "prompt", "slash"), ("skill:workflow-audit", "skill", "dollar")} <= registered:
+    raise SystemExit("tstack: OmO workflow audit command or skill is missing")
 '
 codex debug prompt-input 'Check local settings' |
   awk 'index($0,"~/.agents/autonomy.md"){found=1} END{exit !found}' ||

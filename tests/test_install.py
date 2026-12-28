@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -15,6 +16,8 @@ ROOT = Path(__file__).resolve().parents[1]
 CURRENT = Path(".local/share/tstack/current")
 STOP = Path("skills/full-stop/SKILL.md")
 SEND = Path("skills/full-send/SKILL.md")
+AUDIT = Path("skills/workflow-audit")
+PROMPT = Path("prompts/workflow-audit.md")
 
 
 @pytest.fixture
@@ -52,6 +55,69 @@ def test_install_and_repair_do_not_depend_on_the_checkout(home: Path) -> None:
     _ = run("check", fails=True)
     _ = run("repair", release)
     _ = run("check")
+
+
+def test_audit_is_global_to_omo_and_repair_preserves_edits(home: Path) -> None:
+    _ = run("install")
+    omo = home / ".omo/agent"
+    for name in (PROMPT, AUDIT / "SKILL.md", AUDIT / "history.mjs", AUDIT / "history.test.mjs"):
+        assert (omo / name).read_bytes() == (ROOT / name).read_bytes()
+    assert not (home / ".agents" / AUDIT).exists()
+    assert not (home / ".claude" / AUDIT).exists()
+    (omo / PROMPT).unlink()
+    _ = run("check", fails=True)
+    _ = run("repair", home / CURRENT)
+    assert (omo / PROMPT).read_bytes() == (ROOT / PROMPT).read_bytes()
+    _ = (omo / PROMPT).write_text("local customization")
+    _ = run("repair", fails=True)
+    assert (omo / PROMPT).read_text() == "local customization"
+
+
+def test_upgrade_legacy_snapshot_without_claiming_unmanaged_files(home: Path) -> None:
+    # The original installer hashes this ordered layout, before OmO files existed.
+    legacy = home / "legacy"
+    digest = hashlib.sha256()
+    for name in (
+        "autonomy.md",
+        "skills/full-stop/SKILL.md",
+        "skills/full-stop/agents/openai.yaml",
+        "skills/full-send/SKILL.md",
+        "skills/full-send/agents/openai.yaml",
+        "skills/babysit-pr/SKILL.md",
+        "skills/babysit-pr/scripts/pr-wait",
+        "skills/leaving-pr-comments/SKILL.md",
+        "skills/leaving-pr-comments/agents/openai.yaml",
+        "scripts/tstack.py",
+        "scripts/check-hosts",
+    ):
+        dest = legacy / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        data = (ROOT / name).read_bytes()
+        _ = dest.write_bytes(data)
+        digest.update(name.encode() + b"\0" + hashlib.sha256(data).digest())
+    old = home / CURRENT.parent / "versions" / digest.hexdigest()
+    old.parent.mkdir(parents=True)
+    _ = legacy.rename(old)
+    (home / CURRENT).symlink_to(old)
+    prompt = home / ".omo/agent" / PROMPT
+    prompt.parent.mkdir(parents=True)
+    _ = prompt.write_text("custom")
+    assert str(prompt) in run("install", fails=True)
+    assert prompt.read_text() == "custom"
+    prompt.unlink()
+    _ = run("install")
+    _ = run("check")
+    assert prompt.read_bytes() == (ROOT / PROMPT).read_bytes()
+    _ = subprocess.run(
+        [sys.executable, "-I", str(ROOT / "scripts/tstack.py"), "rollback", str(old)],
+        check=True,
+        timeout=10,
+    )
+    assert (home / CURRENT).resolve() == old
+    assert prompt.is_file()
+    _ = run("install")
+    (home / CURRENT / PROMPT).unlink()
+    _ = run("repair", fails=True)
 
 
 def test_update_preserves_local_edits_before_changing_any_target(home: Path) -> None:
@@ -124,11 +190,16 @@ def test_host_changes_and_failed_forced_checks_invalidate_cache(
     monkeypatch.setenv("PATH", f"{tools}:{os.environ['PATH']}")
     report = dict.fromkeys(("active", "controls", "policy", "journal"), True)
     notice = json.dumps({"method": "notify", "message": json.dumps(report)})
+    commands = [
+        {"name": "workflow-audit", "source": "prompt", "syntax": "slash"},
+        {"name": "skill:workflow-audit", "source": "skill", "syntax": "dollar"},
+    ]
+    response_ok = json.dumps({"id": "check", "success": True, "data": {"commands": commands}})
     for name, response in {
         "bun": 'test ! -f "$HOME/broken"',
         "codex": 'echo "~/.agents/autonomy.md"',
         "claude": 'echo "$HOME/.agents/autonomy.md"',
-        "omo": f"read -r request\nprintf '%s\\n' '{notice}'",
+        "omo": f"read -r request\nprintf '%s\\n' '{notice}' '{response_ok}'",
         "t3": "exit 0",
     }.items():
         binary = tools / name
@@ -151,4 +222,7 @@ def test_host_changes_and_failed_forced_checks_invalidate_cache(
     assert check() == 0
     (home / "broken").touch()
     _ = (tools / "t3").write_text("#!/bin/bash\n# new client\nexit 0\n")
+    assert check() != 0
+    (home / "broken").unlink()
+    _ = (tools / "omo").write_text(f"#!/bin/bash\nread -r request\nprintf '%s\\n' '{notice}'\n")
     assert check() != 0
